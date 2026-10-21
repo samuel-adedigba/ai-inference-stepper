@@ -7,8 +7,9 @@ export const geminiProviderSpec: ProviderSpec = {
   endpoint: '/v1beta/models/{model}:generateContent',
   apiKeyEnvVar: 'GEMINI_API_KEY',
   defaultModel: 'gemini-2.5-flash',
-  buildHeaders: () => ({
+  buildHeaders: (apiKey) => ({
     'Content-Type': 'application/json',
+    ...(apiKey ? { 'x-goog-api-key': apiKey } : {}),
   }),
   buildBody: (prompt) => ({
     contents: [{ parts: [{ text: prompt }] }],

@@ -10,7 +10,7 @@ function positiveInteger(value: string | undefined, fallback: number): number {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-function allowsInsecureLocalRuntime(environment: NodeJS.ProcessEnv = process.env): boolean {
+export function allowsInsecureLocalRuntime(environment: NodeJS.ProcessEnv = process.env): boolean {
   return environment.NODE_ENV === 'test'
     || (environment.NODE_ENV === 'development' && environment.ALLOW_INSECURE_DEV === 'true');
 }

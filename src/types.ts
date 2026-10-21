@@ -204,6 +204,8 @@ export interface ProviderAttemptMeta {
   attemptNumber: number;
   error?: string;
   errorCode?: string;
+  upstreamStatus?: number;
+  upstreamCode?: string;
   durationMs?: number;
   /**
    * Retry hint in seconds when provider responded with a rate limit signal.
@@ -287,6 +289,7 @@ export enum ProviderErrorType {
   Auth = 'AUTH',
   Timeout = 'TIMEOUT',
   Unavailable = 'UPSTREAM_UNAVAILABLE',
+  InvalidRequest = 'INVALID_REQUEST',
   InvalidResponse = 'INVALID_RESPONSE',
   Unknown = 'UNKNOWN',
 }

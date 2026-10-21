@@ -28,7 +28,7 @@ import {
 import { enqueueBatchJob, enqueueRequestJob, getJobStatus } from './queue/producer.js';
 import { generateReportNow, generateRequestNow, registerCallbacks as registerOrchestratorCallbacks, initializeProviders, getProviderHealth } from './stepper/orchestrator.js';
 import { recordCacheHit, recordCacheMiss } from './metrics/metrics.js';
-import { applyConfigOverrides, assertRuntimeConfig, config } from './config.js';
+import { allowsInsecureLocalRuntime, applyConfigOverrides, assertRuntimeConfig, config } from './config.js';
 import { createCommitReportRequest, toCommitReportInput } from './presets/commit-report/request.js';
 import { buildCommitReportCacheKey, buildCommitReportCacheKeyFromParts } from './presets/commit-report/cacheKey.js';
 import { LEGACY_COMMIT_REPORT_API_DEPRECATION } from './deprecations.js';
@@ -217,8 +217,8 @@ async function enqueueRequestInternal<TPayload = unknown, TOutput = unknown>(
         // Local/library development may intentionally run without Redis. Keep
         // that mode usable, while production fails closed to avoid duplicate
         // provider spend when the idempotency gate is unavailable.
-        if (process.env.NODE_ENV === 'production') throw error;
-        logger.warn({ cacheKey }, 'Cache claim unavailable outside production; queueing without distributed deduplication');
+        if (!allowsInsecureLocalRuntime()) throw error;
+        logger.warn({ cacheKey }, 'Cache claim unavailable in local development; queueing without distributed deduplication');
         const jobId = await enqueueRequestJob(request, cacheKey, { ...options, jobId: proposedJobId });
         await setDehydrated(cacheKey, jobId).catch(() => undefined);
         return { status: 202, jobId, cached: false };

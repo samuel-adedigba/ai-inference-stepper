@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { UnifiedProviderAdapter, ProviderSpec } from '../../../src/providers/unified.adapter.js';
-import { PromptInput } from '../../../src/types.js';
+import { PromptInput, ProviderErrorType } from '../../../src/types.js';
 import { InvalidResponseError } from '../../../src/providers/provider.interface.js';
 import { createCommitReportRequest } from '../../../src/presets/commit-report/request.js';
+import { geminiProviderSpec } from '../../../src/providers/catalog/gemini.js';
 
 // Mock dependencies
 vi.mock('../../../src/utils/safeRequest.js', () => ({
@@ -204,5 +205,30 @@ describe('UnifiedProviderAdapter', () => {
 
         // Just verify the call was made (prompt content testing would require deeper mocking)
         expect(safeRequest).toHaveBeenCalled();
+    });
+
+    it('classifies provider 4xx responses as invalid requests', async () => {
+        const RequestError = (await import('../../../src/utils/safeRequest.js')).RequestError;
+        vi.mocked(safeRequest).mockRejectedValueOnce(new RequestError('HTTP 404', 404, 'HTTP_404'));
+
+        const adapter = new UnifiedProviderAdapter(mockSpec);
+
+        await expect(adapter.call(testRequest)).rejects.toMatchObject({
+            type: ProviderErrorType.InvalidRequest,
+            status: 404,
+        });
+    });
+
+    it('sends Gemini credentials in headers, never in the URL', async () => {
+        vi.mocked(safeRequest).mockResolvedValueOnce({
+            data: { candidates: [{ content: { parts: [{ text: JSON.stringify(validReport) }] } }] },
+            status: 200, headers: {},
+        });
+        vi.mocked(parseProviderOutput).mockReturnValueOnce({ valid: true, result: validReport });
+        await new UnifiedProviderAdapter(geminiProviderSpec, { apiKey: 'synthetic-test-key' }).call(testRequest);
+        const [url, options] = vi.mocked(safeRequest).mock.calls[0];
+        expect(url).not.toContain('synthetic-test-key');
+        expect(url).not.toContain('?key=');
+        expect(options?.headers).toMatchObject({ 'x-goog-api-key': 'synthetic-test-key' });
     });
 });

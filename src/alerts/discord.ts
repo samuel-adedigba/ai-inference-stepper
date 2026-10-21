@@ -2,6 +2,16 @@
 
 import { logger } from '../logging.js';
 import axios from 'axios';
+import { ProviderError } from '../providers/provider.interface.js';
+
+const PROVIDER_ACTIONS: Record<string, string> = {
+    AUTH: 'Check the deployed API key, account access and model permissions.',
+    INVALID_REQUEST: 'Check the configured model, endpoint and request parameters against provider docs.',
+    RATE_LIMIT: 'Check provider quota and rate limits; allow the fallback provider to run.',
+    TIMEOUT: 'Check provider availability and latency before increasing timeouts.',
+    UNAVAILABLE: 'Check provider service status and network connectivity.',
+    INVALID_RESPONSE: 'Check response format and output schema compatibility.',
+};
 
 const DISCORD_WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL;
 
@@ -53,8 +63,10 @@ export async function sendDiscordAlert(alert: DiscordAlert): Promise<void> {
         });
 
         if (response.status < 200 || response.status >= 300) {
-            logger.warn({ status: response.status }, 'Discord webhook request failed');
+            logger.warn({ status: response.status, errorCode: 'DISCORD_ALERT_HTTP_ERROR' }, 'Discord alert delivery failed');
+            return;
         }
+        logger.info({ status: response.status }, 'Discord alert delivered');
     } catch {
         logger.error({ errorCode: 'DISCORD_ALERT_ERROR' }, 'Failed to send Discord alert');
     }
@@ -63,12 +75,15 @@ export async function sendDiscordAlert(alert: DiscordAlert): Promise<void> {
 /**
  * Send provider failure alert
  */
-export async function alertProviderFailure(provider: string, errorCount: number, _error?: unknown): Promise<void> {
+export async function alertProviderFailure(provider: string, errorCount: number, error?: unknown): Promise<void> {
+    const errorCode = error instanceof ProviderError ? error.type : 'UNKNOWN';
+    const upstreamStatus = error instanceof ProviderError ? error.status : undefined;
+    const upstreamCode = error instanceof ProviderError ? error.upstreamCode : undefined;
     await sendDiscordAlert({
         title: 'AI Provider Failure',
-        message: `Provider **${provider}** has failed ${errorCount} times.`,
+        message: `Provider **${provider}** has failed ${errorCount} times (${errorCode}). ${PROVIDER_ACTIONS[errorCode] || 'Inspect the matching structured provider log; the cause is not yet classified.'}`,
         severity: errorCount >= 5 ? 'critical' : 'warning',
-        metadata: { provider, errorCount, timestamp: new Date().toISOString() },
+        metadata: { provider, errorCount, errorCode, ...(upstreamStatus ? { upstreamStatus } : {}), ...(upstreamCode ? { upstreamCode } : {}), timestamp: new Date().toISOString() },
     });
 }
 

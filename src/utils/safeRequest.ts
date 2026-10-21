@@ -18,11 +18,31 @@ export class RequestError extends Error {
     message: string,
     public status?: number,
     public code?: string,
-    public retryAfter?: number
+    public retryAfter?: number,
+    public providerCode?: string
   ) {
     super(message);
     this.name = 'RequestError';
   }
+}
+
+// Only known machine codes may leave an upstream error body. Never retain its
+// free-form message, which can contain prompts, credentials or account details.
+const SAFE_PROVIDER_CODES = new Set([
+  'invalid_api_key', 'model_not_found', 'insufficient_quota', 'permission_denied',
+  'resource_exhausted', 'invalid_argument', 'not_found', 'unauthenticated',
+  'context_length_exceeded', 'unsupported_parameter', 'rate_limit_exceeded',
+]);
+
+function providerErrorCode(data: unknown): string | undefined {
+  if (!data || typeof data !== 'object' || !('error' in data)) return undefined;
+  const error = data.error;
+  if (!error || typeof error !== 'object') return undefined;
+  for (const key of ['code', 'type', 'status'] as const) {
+    const value = (error as Record<string, unknown>)[key];
+    if (typeof value === 'string' && SAFE_PROVIDER_CODES.has(value.toLowerCase())) return value.toLowerCase();
+  }
+  return undefined;
 }
 
 /**
@@ -59,7 +79,8 @@ export async function safeRequest<T = unknown>(
         `HTTP ${response.status}: ${response.statusText}`,
         response.status,
         `HTTP_${response.status}`,
-        retryAfter
+        retryAfter,
+        providerErrorCode(response.data)
       );
     }
 
@@ -94,10 +115,11 @@ export async function safeRequest<T = unknown>(
         : undefined;
 
       throw new RequestError(
-        axiosError.message,
+        status ? `Provider HTTP ${status}` : 'Provider connection failed',
         status,
         status ? `HTTP_${status}` : 'UNKNOWN',
-        retryAfter
+        retryAfter,
+        providerErrorCode(axiosError.response?.data)
       );
     }
 

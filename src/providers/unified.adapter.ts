@@ -63,18 +63,7 @@ export class UnifiedProviderAdapter implements ProviderAdapter {
         });
 
         // Replace {model} placeholder in endpoint
-        let actualEndpoint = this.spec.endpoint.replace('{model}', this.model || '');
-        
-        /**
-         * GEMINI-SPECIFIC: Authentication via query parameter
-         * 
-         * Google Gemini requires API key in the URL query string (?key=YOUR_API_KEY)
-         * instead of the Authorization header used by most other LLM providers.
-         * Reference: https://ai.google.dev/gemini-api/docs/api-key
-         */
-        if (this.spec.name === 'gemini' && this.apiKey) {
-            actualEndpoint = `${actualEndpoint}?key=${this.apiKey}`;
-        }
+        const actualEndpoint = this.spec.endpoint.replace('{model}', this.model || '');
         
         const url = `${this.baseUrl}${actualEndpoint}`;
         const headers = this.spec.buildHeaders(this.apiKey);
@@ -139,7 +128,9 @@ export class UnifiedProviderAdapter implements ProviderAdapter {
 
             return validation.result;
         } catch (error) {
-            throw this.mapError(error);
+            const mapped = this.mapError(error);
+            if (error instanceof RequestError) mapped.upstreamCode = error.providerCode || error.code;
+            throw mapped;
         }
     }
 
@@ -155,15 +146,28 @@ export class UnifiedProviderAdapter implements ProviderAdapter {
             if (isRateLimitError(error)) {
                 return new RateLimitError(error.message, error.retryAfter);
             }
-            if (error.code === 'TIMEOUT') {
+            if (error.code === 'TIMEOUT' || error.status === 408) {
                 return new TimeoutError(error.message);
             }
             if (error.status && error.status >= 500) {
                 return new ProviderUnavailableError(error.message, error.status);
             }
+            if (error.status && error.status >= 400) {
+                logger.warn({
+                    provider: this.name,
+                    errorCode: ProviderErrorType.InvalidRequest,
+                    upstreamStatus: error.status,
+                    upstreamCode: error.code,
+                }, 'Provider rejected request');
+                return new ProviderError(error.message, ProviderErrorType.InvalidRequest, error.status);
+            }
         }
 
-        logger.error({ provider: this.name, errorCode: ProviderErrorType.Unknown }, 'Unexpected provider error');
+        logger.error({
+            provider: this.name,
+            errorCode: ProviderErrorType.Unknown,
+            ...(error instanceof RequestError ? { upstreamCode: error.code } : {}),
+        }, 'Unexpected provider error');
         return new ProviderError('Unexpected error', ProviderErrorType.Unknown);
     }
 }

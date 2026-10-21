@@ -1,10 +1,23 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { RequestError, isRetryableError, isAuthError, isRateLimitError, parseRetryAfter } from '../../../src/utils/safeRequest.js';
+import { safeRequest, RequestError, isRetryableError, isAuthError, isRateLimitError, parseRetryAfter } from '../../../src/utils/safeRequest.js';
+import axios from 'axios';
+
+vi.mock('axios', () => ({ default: Object.assign(vi.fn(), { isAxiosError: vi.fn(() => false) }) }));
 
 // Note: We don't mock safeRequest itself - we test the helper functions directly
 // Testing safeRequest would require more complex axios mocking
 
 describe('SafeRequest Utils', () => {
+    it('retains only allowlisted provider codes and discards raw error details', async () => {
+        vi.mocked(axios).mockResolvedValueOnce({ status: 404, statusText: 'Not Found', headers: {}, data: {
+            error: { code: 'model_not_found', message: 'sensitive upstream details' },
+        } });
+        await expect(safeRequest('https://example.test')).rejects.toMatchObject({ status: 404, providerCode: 'model_not_found' });
+        vi.mocked(axios).mockResolvedValueOnce({ status: 400, statusText: 'Bad Request', headers: {}, data: {
+            error: { code: 'sensitive-arbitrary-value', message: 'sensitive upstream details' },
+        } });
+        await expect(safeRequest('https://example.test')).rejects.toMatchObject({ providerCode: undefined, message: 'HTTP 400: Bad Request' });
+    });
     describe('RequestError', () => {
         it('should create error with all properties', () => {
             const error = new RequestError('Test error', 500, 'TEST_ERROR', 120);

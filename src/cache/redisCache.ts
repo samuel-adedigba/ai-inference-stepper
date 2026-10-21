@@ -8,6 +8,7 @@ import { logger } from '../logging.js';
 import { sendDiscordAlert } from '../alerts/discord.js';
 
 let redisClient: Redis | null = null;
+let redisReadyPromise: Promise<void> | null = null;
 
 /**
  * Get or create Redis client
@@ -44,6 +45,37 @@ export function getRedisClient(): Redis {
     }
 
     return redisClient;
+}
+
+async function getReadyRedisClient(): Promise<Redis> {
+    const redis = getRedisClient();
+    if (redis.status === 'ready') return redis;
+    // Wait on demand and reset after settlement so reconnects get a fresh wait.
+    if (!redisReadyPromise) {
+        redisReadyPromise = new Promise<void>((resolve, reject) => {
+            const timeout = setTimeout(() => {
+                cleanup();
+                reject(new Error('Redis cache connection timed out'));
+            }, 3000);
+            const onReady = () => {
+                cleanup();
+                resolve();
+            };
+            const onError = (error: Error) => {
+                cleanup();
+                reject(error);
+            };
+            const cleanup = () => {
+                clearTimeout(timeout);
+                redis.off('ready', onReady);
+                redis.off('error', onError);
+            };
+            redis.once('ready', onReady);
+            redis.once('error', onError);
+        }).finally(() => { redisReadyPromise = null; });
+    }
+    await redisReadyPromise;
+    return redis;
 }
 
 function stableStringify(value: unknown): string {
@@ -134,9 +166,8 @@ export function scopeCacheKeyToOwner(cacheKey: string, ownerKey?: string): strin
  * Get cache entry: Looks up a report in the cache using its key. Like asking: "Do we already have a copy of this report?"
  */
 export async function getReportCache(key: string): Promise<CacheEntry | null> {
-    const redis = getRedisClient();
-
     try {
+        const redis = await getReadyRedisClient();
         const data = await redis.get(key);
         if (!data) return null;
 
@@ -152,7 +183,6 @@ export async function getReportCache(key: string): Promise<CacheEntry | null> {
  * Set dehydrated cache entry (job enqueued)
  */
 export async function setDehydrated(key: string, jobId: string): Promise<void> {
-    const redis = getRedisClient();
 
     const entry: CacheEntry = {
         status: 'dehydrated', //Mark it as "in progress"
@@ -164,6 +194,7 @@ export async function setDehydrated(key: string, jobId: string): Promise<void> {
     };
 
     try {
+        const redis = await getReadyRedisClient();
         await redis.setex(key, config.cache.ttlSeconds, JSON.stringify(entry)); //Store in Redis with expiration time Default is 604,800 seconds = 7 days
         logger.debug({ key, jobId }, 'Created dehydrated cache entry');
     } catch {
@@ -179,7 +210,7 @@ export async function setDehydrated(key: string, jobId: string): Promise<void> {
  * process writes the dehydrated marker.
  */
 export async function claimDehydrated(key: string, jobId: string): Promise<{ state: 'claimed' | 'existing' | 'hydrated'; jobId?: string }> {
-    const redis = getRedisClient();
+    const redis = await getReadyRedisClient();
     const entry: CacheEntry = {
         status: 'dehydrated',
         jobId,
@@ -211,7 +242,7 @@ export async function claimDehydrated(key: string, jobId: string): Promise<{ sta
 
 /** Release only the marker created by this enqueue attempt. */
 export async function releaseDehydratedClaim(key: string, jobId: string): Promise<void> {
-    const redis = getRedisClient();
+    const redis = await getReadyRedisClient();
     const script = `
         local current = redis.call('GET', KEYS[1])
         if not current then return 0 end
@@ -230,7 +261,7 @@ export async function claimStaleRefresh(
     jobId: string,
     expectedUpdatedAt: string,
 ): Promise<{ state: 'claimed' | 'existing' | 'changed'; jobId?: string }> {
-    const redis = getRedisClient();
+    const redis = await getReadyRedisClient();
     const entry: CacheEntry = {
         status: 'dehydrated',
         jobId,
@@ -282,8 +313,6 @@ export async function setHydrated(
         validated?: boolean;
     }
 ): Promise<void> {
-    const redis = getRedisClient();
-
     const entry: CacheEntry = {
         status: 'hydrated', // Report is complete
         result,
@@ -300,6 +329,7 @@ export async function setHydrated(
     };
 
     try {
+        const redis = await getReadyRedisClient();
         await redis.setex(key, ttl || config.cache.ttlSeconds, JSON.stringify(entry));
         logger.debug({ key, fallback }, 'Stored hydrated cache entry');
     } catch {
@@ -319,8 +349,6 @@ export async function markFailed(
     providersAttempted: ProviderAttemptMeta[],
     failure?: JobFailure
 ): Promise<void> {
-    const redis = getRedisClient();
-
     const entry: CacheEntry = {
         status: 'failed',
         error: errorMessage,
@@ -333,6 +361,7 @@ export async function markFailed(
     };
 
     try {
+        const redis = await getReadyRedisClient();
         await redis.setex(key, 3600, JSON.stringify(entry)); // Keep failed for 1 hour
         logger.debug({ key }, 'Marked cache entry as failed');
     } catch {
@@ -368,9 +397,8 @@ export function isStaleButUsable(entry: CacheEntry): boolean {
  * Call this once the backend has successfully saved the report to its database.
  */
 export async function deleteCacheEntry(key: string): Promise<void> {
-    const redis = getRedisClient();
-
     try {
+        const redis = await getReadyRedisClient();
         await redis.del(key);
         logger.debug({ key }, 'Deleted cache entry after successful delivery');
     } catch {
@@ -385,6 +413,7 @@ export async function closeRedis(): Promise<void> {
     if (redisClient) {
         await redisClient.quit();
         redisClient = null;
+        redisReadyPromise = null;
         logger.info('Redis client disconnected');
     }
 }

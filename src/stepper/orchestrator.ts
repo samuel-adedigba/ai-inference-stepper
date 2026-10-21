@@ -88,7 +88,7 @@ export class AllProvidersFailedError extends Error {
     ].includes(code as ProviderErrorType));
     const circuitWasOpen = providersAttempted.some((attempt) => attempt.skipped === 'circuit_open');
 
-    super(`All ${providersAttempted.length} provider(s) failed. Job will retry.`);
+    super(`All ${providersAttempted.length} provider(s) failed. ${hasTransientFailure || circuitWasOpen ? 'Retryable failure.' : 'Provider configuration or response needs review.'}`);
     this.name = 'AllProvidersFailedError';
     this.errorCode = errorCodes.length > 0 && errorCodes.every((code) => code === errorCodes[0])
       ? errorCodes[0]
@@ -416,8 +416,10 @@ export async function generateRequestNow<TOutput = unknown>(
       const retryAfterSeconds = error instanceof RateLimitError
         ? error.retryAfter || config.retry.rateLimitFallbackSeconds
         : undefined;
+      const upstreamStatus = error instanceof ProviderError ? error.status : undefined;
+      const upstreamCode = error instanceof ProviderError ? error.upstreamCode : undefined;
 
-      log.warn({ provider: providerName, errorCode }, 'Provider failed');
+      log.warn({ provider: providerName, errorCode, upstreamStatus, upstreamCode }, 'Provider failed');
 
       provider.consecutiveErrors = (provider.consecutiveErrors || 0) + 1;
 
@@ -427,6 +429,8 @@ export async function generateRequestNow<TOutput = unknown>(
         attemptNumber,
         error: errorCode,
         errorCode,
+        upstreamStatus,
+        upstreamCode,
         retryAfterSeconds,
       });
 
@@ -436,7 +440,7 @@ export async function generateRequestNow<TOutput = unknown>(
   }
 
   const totalMs = Date.now() - startTime;
-  log.error({ totalMs, providersAttempted: providersAttempted.length }, 'All providers failed, job will be retried');
+  log.error({ totalMs, providersAttempted: providersAttempted.length }, 'All providers failed; evaluating recovery policy');
 
   const failedAttempts = providersAttempted.filter((attempt) => !attempt.skipped);
   const allRateLimited =

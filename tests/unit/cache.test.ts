@@ -1,9 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import RedisMock from 'ioredis-mock';
-import { getReportCache, setDehydrated, setHydrated, isHydratedFresh, buildRequestCacheKey, scopeCacheKeyToOwner, closeRedis } from '../../src/cache/redisCache.js';
+import { getRedisClient, getReportCache, claimDehydrated, setDehydrated, setHydrated, isHydratedFresh, buildRequestCacheKey, scopeCacheKeyToOwner, closeRedis } from '../../src/cache/redisCache.js';
 import { buildCommitReportCacheKey } from '../../src/presets/commit-report/cacheKey.js';
 
-vi.mock('ioredis', () => ({ default: RedisMock }));
+vi.mock('ioredis', () => ({ default: class extends RedisMock {
+    constructor(...args: ConstructorParameters<typeof RedisMock>) {
+        super(...args);
+        Object.defineProperty(this, 'status', { configurable: true, value: 'connecting' });
+        this.on('ready', () => Object.defineProperty(this, 'status', { configurable: true, value: 'ready' }));
+    }
+} }));
 
 describe('Cache', () => {
     beforeEach(async () => {
@@ -74,6 +80,29 @@ describe('Cache', () => {
     it('should return null for non-existent cache entry', async () => {
         const result = await getReportCache('non-existent-key');
         expect(result).toBeNull();
+    });
+
+    it('keeps cache writes best-effort but fails closed on deduplication during reconnect', async () => {
+        await getReportCache('warmup');
+        const redis = getRedisClient();
+        Object.defineProperty(redis, 'status', { configurable: true, value: 'reconnecting' });
+        vi.useFakeTimers();
+        try {
+            const write = setHydrated('completed', { title: 'done' }, []);
+            const claim = expect(claimDehydrated('new-job', 'job')).rejects.toThrow('timed out');
+            await vi.advanceTimersByTimeAsync(3001);
+            await expect(write).resolves.toBeUndefined();
+            await claim;
+
+            // A failed wait must not poison the next connection attempt.
+            const read = getReportCache('warmup');
+            Object.defineProperty(redis, 'status', { configurable: true, value: 'ready' });
+            redis.emit('ready');
+            await expect(read).resolves.toBeNull();
+            expect(redis.listenerCount('ready')).toBe(1);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('should store and retrieve dehydrated cache entry', async () => {

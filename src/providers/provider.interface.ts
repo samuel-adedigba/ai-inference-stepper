@@ -4,6 +4,7 @@ import { ProviderErrorType, StepperRequest } from '../types.js';
  * Base provider error class
  */
 export class ProviderError extends Error {
+  public upstreamCode?: string;
   constructor(
     message: string,
     public type: ProviderErrorType,

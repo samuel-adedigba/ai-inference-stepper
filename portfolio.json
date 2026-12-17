@@ -1,13 +1,13 @@
 {
-    "title": "Stepper",
-    "description": "A TypeScript-first AI inference orchestrator with queue-backed execution, caching, fallback, and webhook delivery.",
-    "deployment": "https://github.com/samuel-adedigba/ai-inference-stepper",
-    "image": "https://raw.githubusercontent.com/samuel-adedigba/ai-inference-stepper/main/docs/assets/architecture.png",
-    "technologies": [
-        "TypeScript",
-        "Node.js",
-        "BullMQ",
-        "Redis",
-        "AI Orchestration"
-    ]
+  "title": "AI Inference Stepper",
+  "description": "An event-driven inference orchestrator built for CommitDiary reports. BullMQ workers run model requests in the background, while provider adapters, fallback, circuit breakers, and Redis caching keep jobs moving. Schema validation checks structured output, and mock-provider tests exercise fallback.",
+  "deployment": "https://www.npmjs.com/package/ai-inference-stepper",
+  "image": "https://raw.githubusercontent.com/samuel-adedigba/ai-inference-stepper/main/docs/assets/architecture.png",
+  "technologies": [
+    "TypeScript",
+    "Node.js",
+    "BullMQ",
+    "Redis",
+    "Prometheus"
+  ]
 }

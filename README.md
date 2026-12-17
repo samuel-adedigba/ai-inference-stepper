@@ -285,6 +285,14 @@ For the free Render staging service, the standalone Stepper workflow
 the `STAGING_STEPPER_URL` secret in that repository's GitHub `staging`
 environment. Production services on Coolify do not use this workflow.
 
+The workflow can be paused while staging is idle (it was on 2026-12-17). Pushing
+code does not restart it:
+
+```bash
+gh workflow enable keep-alive.yml -R samuel-adedigba/ai-inference-stepper
+gh workflow disable keep-alive.yml -R samuel-adedigba/ai-inference-stepper
+```
+
 ## Component Docs
 
 - Cache: [./src/cache/README.md](./src/cache/README.md)
